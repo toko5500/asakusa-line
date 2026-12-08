@@ -731,6 +731,42 @@
     return{mode:"wait",station:"不明",badge:"時刻外",badgeCls:"wait",detail:"運用時刻データ外"};
   }
 
+  function isCurrentOpStatus(st) {
+    return st && (st.mode === "rt" || st.mode === "est");
+  }
+
+  function isCurrentLeg(lg, nowM) {
+    if (lg.dMin === null || lg.aMin === null) return false;
+    return nowM >= lg.dMin && nowM <= lg.aMin;
+  }
+
+  function renderOpDailyFlow(op, cal) {
+    const unyo = window.UNYO_DATA && window.UNYO_DATA[cal] ? window.UNYO_DATA[cal] : {};
+    const legs = unyo[op] || [];
+    const calLbl = cal === "Weekday" ? "平日" : "休日";
+    const nowM = nowSvcMin();
+    if (!legs.length) {
+      return `<div class="op-flow-box"><div class="op-flow-head"><span class="op-flow-title">${esc(op)}（${calLbl}）の1日の流れ</span><button type="button" class="op-flow-close" id="closeOpFlowBtn">閉じる</button></div><div style="font-size:12px;color:var(--txs)">このダイヤの運用データがありません</div></div>`;
+    }
+    const itemsHtml = legs.map(lg => {
+      const depTxt = lg.dep ? fmtHmStr(lg.dep) : "--:--";
+      const arrTxt = lg.arr ? fmtHmStr(lg.arr) : "--:--";
+      const fromN = lg.from.replace("(SKY)", "");
+      const toN = lg.to.replace("(SKY)", "");
+      const kindTxt = pickKindAt(lg, fromN) || (lg.isRep ? "回送" : "");
+      const isNow = isCurrentLeg(lg, nowM);
+      return `<li class="op-leg-item${lg.isRep ? " is-rep" : ""}${isNow ? " is-now" : ""}">` +
+        `<span class="op-leg-time">${esc(depTxt)}→${esc(arrTxt)}</span>` +
+        `<span class="op-leg-route">${esc(fromN)} → ${esc(toN)}</span>` +
+        `<span class="op-leg-meta">${isNow ? '<span class="op-now-tag">現在</span> ' : ""}${esc(lg.num)} ${esc(kindTxt)}</span>` +
+      `</li>`;
+    }).join("");
+    return `<div class="op-flow-box" id="opDailyFlowBox">` +
+      `<div class="op-flow-head"><span class="op-flow-title">${esc(op)}（${calLbl}）の1日の流れ（全${legs.length}行程）</span><button type="button" class="op-flow-close" id="closeOpFlowBtn">閉じる</button></div>` +
+      `<ul class="op-leg-list">${itemsHtml}</ul>` +
+    `</div>`;
+  }
+
   function renderSearchModal(){
     checkUnitReset();
     searchTabWd.classList.toggle("active",searchCal==="Weekday");
@@ -748,18 +784,32 @@
     targets.sort((a,b)=>(b.car?1:0)-(a.car?1:0));
 
     if(!window.UNYO_DATA)searchInfoText.textContent="※運用表ファイル(unyo.js)が読み込まれていません";
-    else if(q)searchInfoText.textContent=`「${q}」の検索結果：${targets.length}件`;
-    else if(!hasAnyReg)searchInfoText.textContent=`編成未登録のため全${targets.length}運用の現在位置を表示中（「編成」で紐づけ可）`;
-    else searchInfoText.textContent=showAll?`全${targets.length}運用を表示中`:`登録済みの${targets.length}編成を表示中`;
+    else if(q)searchInfoText.textContent=`「${q}」の検索結果：${targets.length}件（運用タップで1日の流れ表示）`;
+    else if(!hasAnyReg)searchInfoText.textContent=`編成未登録のため全${targets.length}運用の現在位置を表示中（運用タップで1日の流れ表示）`;
+    else searchInfoText.textContent=(showAll?`全${targets.length}運用を表示中`:`登録済みの${targets.length}編成を表示中`) + "（運用タップで1日の流れ表示）";
 
     searchResults.innerHTML="";
-    if(!targets.length){searchResults.innerHTML='<div style="font-size:12.5px;color:var(--txs);padding:8px 0;text-align:center">該当する編成・運用が見つかりません</div>';return}
+    if(selectedFlowOp){
+      const flowWrap=document.createElement("div");
+      flowWrap.innerHTML=renderOpDailyFlow(selectedFlowOp,searchCal);
+      searchResults.appendChild(flowWrap);
+      const cBtn=flowWrap.querySelector("#closeOpFlowBtn");
+      if(cBtn)cBtn.addEventListener("click",()=>{selectedFlowOp="";renderSearchModal()});
+    }
+    if(!targets.length){searchResults.innerHTML+='<div style="font-size:12.5px;color:var(--txs);padding:8px 0;text-align:center">該当する編成・運用が見つかりません</div>';return}
     targets.forEach(tg=>{
       const st=estimateOpStatus(tg.op,searchCal);
+      const isCur=isCurrentOpStatus(st);
       const card=document.createElement("div");
-      card.className=`search-card${st.mode==="rt"?" is-rt":(st.mode==="depot"?" is-depot":"")}`;
-      card.innerHTML=`<div class="search-card-top"><div class="search-card-ids">${tg.car?`<span class="unit-badge" style="font-size:12px">${esc(tg.car)}</span>`:""}<span class="unit-op-tag">${esc(tg.op)}</span></div><span class="search-badge ${st.badgeCls}">${esc(st.badge)}</span></div>`+
+      card.className=`search-card${st.mode==="rt"?" is-rt":(st.mode==="depot"?" is-depot":"")}${isCur?" is-current-op":""}`;
+      card.innerHTML=`<div class="search-card-top"><div class="search-card-ids">${tg.car?`<span class="unit-badge" style="font-size:12px">${esc(tg.car)}</span>`:""}<span class="unit-op-tag">${esc(tg.op)}</span>${isCur?'<span class="op-current-chip">稼働中</span>':""}</div><span class="search-badge ${st.badgeCls}">${esc(st.badge)}</span></div>`+
         `<div class="search-station">${esc(st.station)}</div><div class="search-sub">${esc(st.detail)}</div>`;
+      card.addEventListener("click",()=>{
+        selectedFlowOp=(selectedFlowOp===tg.op)?"":tg.op;
+        renderSearchModal();
+        const box=document.getElementById("opDailyFlowBox");
+        if(box)box.scrollIntoView({behavior:"smooth",block:"nearest"});
+      });
       searchResults.appendChild(card);
     });
   }
